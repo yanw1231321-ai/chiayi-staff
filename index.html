@@ -6,21 +6,51 @@
 <title>嘉創工作人員</title>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <style>
-  body{font-family:system-ui,sans-serif;margin:0;padding:20px;background:#17131f;color:#f4f0fa;text-align:center}
-  h1{font-size:20px}
-  button{display:block;width:100%;margin:12px 0;padding:18px;font-size:19px;border:0;border-radius:14px;background:#6b4bd6;color:#fff}
-  button.alt{background:#3a3450}
-  button:disabled{opacity:.5}
-  input[type=text]{width:100%;box-sizing:border-box;padding:14px;margin:8px 0;font-size:17px;border-radius:10px;border:0}
-  label{display:block;background:#2a2538;border-radius:10px;padding:14px;margin:8px 0;text-align:left;font-size:17px}
-  .card{background:#2a2538;border-radius:10px;padding:12px;margin:8px 0;text-align:left}
-  #msg{margin:16px 0;font-size:17px;line-height:1.6;white-space:pre-line}
+  :root{--ink:#090b20;--sub:#8b8ea0;--line:#dfe2e9;--violet:#872fc9;--grad:linear-gradient(90deg,#ff00a0,#872fc9,#464bff)}
+  *{box-sizing:border-box}
+  body{font-family:"Noto Sans TC",-apple-system,"PingFang TC",system-ui,sans-serif;margin:0;background:#fff;color:var(--ink);-webkit-tap-highlight-color:transparent}
+  body::before{content:"";position:fixed;top:0;left:0;right:0;height:3px;background:var(--grad)}
+  main{max-width:420px;margin:0 auto;padding:40px 28px 32px}
+  #eyebrow{font-size:11px;font-weight:500;letter-spacing:.32em;color:var(--violet)}
+  h1{font-size:27px;font-weight:700;letter-spacing:.04em;margin:10px 0 0;line-height:1.35}
+  #sub{font-size:14px;color:var(--sub);margin-top:8px;line-height:1.7;white-space:pre-line}
+  #app{margin-top:32px}
+  #msg{font-size:16px;line-height:1.8;white-space:pre-line;margin-bottom:20px;padding-left:14px;border-left:2px solid var(--violet)}
+  #msg:empty{display:none}
+  #note{font-size:12px;color:var(--sub);line-height:1.8;margin-top:28px}
+  button{font:inherit;color:var(--ink);cursor:pointer}
+  button:disabled{opacity:.4}
+  .main,.line{display:block;width:100%;margin:0 0 12px;padding:19px;font-size:17px;font-weight:700;letter-spacing:.2em;border-radius:4px}
+  .main{border:0;background:var(--grad);color:#fff}
+  .line{background:#fff;border:1px solid var(--ink)}
+  .link{display:flex;justify-content:space-between;width:100%;background:none;border:0;border-bottom:1px solid var(--line);padding:20px 2px;font-size:15px;letter-spacing:.1em}
+  .link::after{content:"→";color:var(--sub)}
+  input[type=text]{width:100%;font:inherit;font-size:17px;color:var(--ink);padding:14px 2px;margin-bottom:12px;border:0;border-bottom:1px solid var(--line);border-radius:0;outline:0}
+  input[type=text]:focus{border-bottom-color:var(--violet)}
+  .days{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:28px}
+  .day{padding:12px 0;background:#fff;border:1px solid var(--line);border-radius:4px;font-size:16px}
+  .day small{display:block;font-size:11px;color:var(--sub);margin-top:2px}
+  .day.on{background:var(--ink);border-color:var(--ink);color:#fff}
+  .day.on small{color:#fff}
+  .tabs{display:flex;gap:28px;border-bottom:1px solid var(--line)}
+  .tabs button{background:none;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;padding:0 0 12px;font-size:15px;color:var(--sub)}
+  .tabs button.on{color:var(--ink);font-weight:700;border-bottom-color:var(--violet)}
+  .pager{display:flex;justify-content:space-between;align-items:center;padding:18px 0 4px;font-size:14px;letter-spacing:.14em}
+  .pager button{background:none;border:0;padding:6px 10px;font-size:18px}
+  .row{display:flex;gap:20px;padding:16px 2px;border-bottom:1px solid var(--line);align-items:baseline}
+  .row b{font-size:24px;font-weight:700;min-width:40px}
+  .row b small{display:block;font-size:11px;font-weight:400;color:var(--sub)}
+  .row div{font-size:15px;line-height:1.8}
+  .row em{display:block;font-style:normal;font-size:12px;color:var(--violet)}
 </style>
 </head>
 <body>
-<h1 id="title">載入中…</h1>
-<div id="msg"></div>
+<main>
+<div id="eyebrow">MOONDREAM REALITY</div>
+<h1 id="title">載入中</h1>
+<div id="sub"></div>
 <div id="app"></div>
+</main>
 <script>
 // 這兩個不是密碼，部署後填上
 const LIFF_ID = '2013435342-LmqHN8Jy';
@@ -29,8 +59,13 @@ const API = 'https://script.google.com/macros/s/AKfycbxArMOqXd9kFHuAu61GfxgRVF1W
 const $ = id => document.getElementById(id);
 const app = $('app');
 function el(tag, text, cls) { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; }
-function btn(text, fn, cls) { const b = el('button', text, cls); b.onclick = () => fn(b); app.appendChild(b); return b; }
-function screen(title, msg) { $('title').textContent = title; $('msg').textContent = msg || ''; app.textContent = ''; }
+function add(tag, text, cls) { const e = el(tag, text, cls); app.appendChild(e); return e; }
+function btn(text, fn, cls) { const b = add('button', text, cls || 'main'); b.onclick = () => fn(b); return b; }
+function screen(eyebrow, title, sub) {
+  $('eyebrow').textContent = eyebrow; $('title').textContent = title; $('sub').textContent = sub || '';
+  app.textContent = ''; add('div').id = 'msg'; window.scrollTo(0, 0);
+}
+const ym = v => v.slice(0, 4) + ' 年 ' + Number(v.slice(5, 7)) + ' 月';
 
 async function call(action, data) {
   const res = await fetch(API, { method: 'POST', body: JSON.stringify(Object.assign({ action, idToken: liff.getIDToken() }, data)) });
@@ -54,39 +89,65 @@ async function clock(type, button) {
 }
 
 function home(nick) {
-  screen(nick + '，要做什麼？', '按打卡時會讀取你當下的位置，只用來確認是否在場館。');
+  screen('CLOCK IN', '嗨，' + nick, new Date().toLocaleDateString('zh-TW', { month: 'long', day: 'numeric', weekday: 'long' }));
   btn('打卡上班', b => clock('上班', b));
-  btn('打卡下班', b => clock('下班', b));
-  btn('請假', () => leave(nick), 'alt');
+  btn('打卡下班', b => clock('下班', b), 'line');
+  btn('我要請假', () => leave(nick), 'link');
+  add('div', '打卡時會讀取當下位置，只用來確認是否在場館。').id = 'note';
 }
 
 async function leave(nick) {
-  screen('請假', '讀取中…');
+  screen('TIME OFF', '請假', '讀取中…');
   const r = await call('leaveInfo');
-  screen(r.real + ' 的請假（' + r.month + '）',
-    '下個月的請假請在 9 號前填寫，10 號排班表會出來。\n本次截止：' + r.deadline + '\n勾選「不能上班」的日子：');
+  screen('TIME OFF', ym(r.month) + '請假', r.real + '\n' + r.deadline.slice(5).replace('-', ' / ') + ' 截止，點選不能上班的日子');
+  const grid = add('div', '', 'days');
   r.dates.forEach(d => {
-    const l = el('label'); const c = el('input'); c.type = 'checkbox'; c.value = d.date; c.checked = d.picked;
-    l.append(c, ' ' + d.date.slice(5) + '（' + d.week + '）'); app.appendChild(l);
+    const c = el('button', String(Number(d.date.slice(8))), d.picked ? 'day on' : 'day');
+    c.value = d.date; c.appendChild(el('small', '週' + d.week));
+    const col = '五六日'.indexOf(d.week); if (col >= 0) c.style.gridColumnStart = col + 1;
+    c.onclick = () => c.classList.toggle('on');
+    grid.appendChild(c);
   });
   btn('送出', async b => {
     b.disabled = true;
-    const dates = [...app.querySelectorAll('input:checked')].map(c => c.value);
+    const dates = [...grid.querySelectorAll('.on')].map(c => c.value);
     const s = await call('leaveSubmit', { dates });
     $('msg').textContent = s.msg; b.disabled = false; window.scrollTo(0, 0);
   });
-  btn('回上一頁', () => home(nick), 'alt');
+  btn('回上一頁', () => home(nick), 'link');
 }
 
-async function schedule() {
-  screen('班表', '讀取中…');
+async function schedule(nick) {
+  screen('SCHEDULE', '班表', '讀取中…');
   const r = await call('schedule');
-  screen('班表', r.rows.length ? '' : '班表還沒發布喔。');
-  r.rows.forEach(x => app.appendChild(el('div', x.date.slice(5) + '（' + x.week + '）　' + x.names.join('、') + (x.note ? '　⚠ ' + x.note : ''), 'card')));
+  const months = [...new Set(r.rows.map(x => x.date.slice(0, 7)))].sort();
+  let mine = true, page = 0;
+  const draw = () => {
+    screen('SCHEDULE', '班表', months.length ? '' : '班表還沒發布喔。');
+    if (!months.length) return;
+    const tabs = add('div', '', 'tabs');
+    [['我的班', true], ['全部', false]].forEach(t => {
+      const b = el('button', t[0], mine === t[1] ? 'on' : ''); b.onclick = () => { mine = t[1]; draw(); }; tabs.appendChild(b);
+    });
+    const pager = add('div', '', 'pager');
+    const arrow = (text, step) => { const b = el('button', text); b.disabled = !months[page + step]; b.onclick = () => { page += step; draw(); }; return b; };
+    pager.append(arrow('‹', -1), el('span', ym(months[page])), arrow('›', 1));
+    const list = r.rows.filter(x => x.date.startsWith(months[page]) && (!mine || x.names.includes(nick)));
+    if (!list.length) add('div', '這個月沒有你的班。', '').id = 'note';
+    list.forEach(x => {
+      const row = add('div', '', 'row'), day = el('b', String(Number(x.date.slice(8)))), who = el('div');
+      day.appendChild(el('small', '週' + x.week));
+      const names = mine ? x.names.filter(n => n !== nick) : x.names;
+      who.textContent = mine ? (names.length ? '同班　' + names.join('、') : '只有你') : names.join('、');
+      if (x.note) who.appendChild(el('em', x.note));
+      row.append(day, who);
+    });
+  };
+  draw();
 }
 
 function register() {
-  screen('歡迎加入', '請填本名和綽號，管理者核准後就能用了。');
+  screen('WELCOME', '歡迎加入', '填寫本名和綽號，管理者核准後就能使用。');
   const real = el('input'); real.type = 'text'; real.placeholder = '真實姓名';
   const nick = el('input'); nick.type = 'text'; nick.placeholder = '綽號';
   app.append(real, nick);
@@ -98,11 +159,11 @@ function register() {
 }
 
 function route(r) {
-  if (!r.ok) return screen('出了點狀況', r.msg);
+  if (!r.ok) return screen('NOTICE', '出了點狀況', r.msg);
   if (r.status === 'new') return register();
-  if (r.status === 'pending') return screen('等待核准', '資料收到了，核准後再回來按一次。');
-  if (r.status !== 'active') return screen('無法使用', '這個帳號目前沒有權限。');
-  if (new URLSearchParams(location.search).get('view') === 'schedule') return schedule();
+  if (r.status === 'pending') return screen('PENDING', '等待核准', '資料收到了，核准後再回來按一次。');
+  if (r.status !== 'active') return screen('NOTICE', '無法使用', '這個帳號目前沒有權限。');
+  if (new URLSearchParams(location.search).get('view') === 'schedule') return schedule(r.nick);
   home(r.nick);
 }
 
@@ -111,7 +172,7 @@ function route(r) {
     await liff.init({ liffId: LIFF_ID });
     if (!liff.isLoggedIn()) return liff.login({ redirectUri: location.href });
     route(await call('me'));
-  } catch (e) { screen('開啟失敗', '請從官方 LINE 的按鈕重新打開。'); }
+  } catch (e) { screen('NOTICE', '開啟失敗', '請從官方 LINE 的按鈕重新打開。'); }
 })();
 </script>
 </body>
