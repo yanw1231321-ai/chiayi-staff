@@ -121,7 +121,9 @@ async function schedule(nick) {
   screen('SCHEDULE', '班表', '讀取中…');
   const r = await call('schedule');
   const months = [...new Set(r.rows.map(x => x.date.slice(0, 7)))].sort();
-  let mine = true, page = 0;
+  const now = new Date(), thisMonth = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+  let mine = true, page = months.indexOf(thisMonth);
+  if (page < 0) page = months.length - 1;
   const draw = () => {
     screen('SCHEDULE', '班表', months.length ? '' : '班表還沒發布喔。');
     if (!months.length) return;
