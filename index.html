@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>嘉創工作人員</title>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<style>
+  body{font-family:system-ui,sans-serif;margin:0;padding:20px;background:#17131f;color:#f4f0fa;text-align:center}
+  h1{font-size:20px}
+  button{display:block;width:100%;margin:12px 0;padding:18px;font-size:19px;border:0;border-radius:14px;background:#6b4bd6;color:#fff}
+  button.alt{background:#3a3450}
+  button:disabled{opacity:.5}
+  input[type=text]{width:100%;box-sizing:border-box;padding:14px;margin:8px 0;font-size:17px;border-radius:10px;border:0}
+  label{display:block;background:#2a2538;border-radius:10px;padding:14px;margin:8px 0;text-align:left;font-size:17px}
+  .card{background:#2a2538;border-radius:10px;padding:12px;margin:8px 0;text-align:left}
+  #msg{margin:16px 0;font-size:17px;line-height:1.6;white-space:pre-line}
+</style>
+</head>
+<body>
+<h1 id="title">載入中…</h1>
+<div id="msg"></div>
+<div id="app"></div>
+<script>
+// 這兩個不是密碼，部署後填上
+const LIFF_ID = '請填 LIFF ID';
+const API = '請填 Apps Script 網頁應用程式網址';
+
+const $ = id => document.getElementById(id);
+const app = $('app');
+function el(tag, text, cls) { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; }
+function btn(text, fn, cls) { const b = el('button', text, cls); b.onclick = () => fn(b); app.appendChild(b); return b; }
+function screen(title, msg) { $('title').textContent = title; $('msg').textContent = msg || ''; app.textContent = ''; }
+
+async function call(action, data) {
+  const res = await fetch(API, { method: 'POST', body: JSON.stringify(Object.assign({ action, idToken: liff.getIDToken() }, data)) });
+  return res.json();
+}
+
+function position() {
+  return new Promise(done => navigator.geolocation.getCurrentPosition(
+    p => done({ lat: p.coords.latitude, lng: p.coords.longitude }),
+    () => done({}), { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }));
+}
+
+async function clock(type, button) {
+  app.querySelectorAll('button').forEach(b => b.disabled = true);
+  $('msg').textContent = '定位中，請稍等…';
+  try {
+    const r = await call('clock', Object.assign({ type }, await position()));
+    $('msg').textContent = r.msg;
+  } catch (e) { $('msg').textContent = '送出失敗，請再按一次。'; }
+  app.querySelectorAll('button').forEach(b => b.disabled = false);
+}
+
+function home(nick) {
+  screen(nick + '，要做什麼？', '按打卡時會讀取你當下的位置，只用來確認是否在場館。');
+  btn('打卡上班', b => clock('上班', b));
+  btn('打卡下班', b => clock('下班', b));
+  btn('請假', () => leave(nick), 'alt');
+}
+
+async function leave(nick) {
+  screen('請假', '讀取中…');
+  const r = await call('leaveInfo');
+  screen(r.real + ' 的請假（' + r.month + '）',
+    '下個月的請假請在 9 號前填寫，10 號排班表會出來。\n本次截止：' + r.deadline + '\n勾選「不能上班」的日子：');
+  r.dates.forEach(d => {
+    const l = el('label'); const c = el('input'); c.type = 'checkbox'; c.value = d.date; c.checked = d.picked;
+    l.append(c, ' ' + d.date.slice(5) + '（' + d.week + '）'); app.appendChild(l);
+  });
+  btn('送出', async b => {
+    b.disabled = true;
+    const dates = [...app.querySelectorAll('input:checked')].map(c => c.value);
+    const s = await call('leaveSubmit', { dates });
+    $('msg').textContent = s.msg; b.disabled = false; window.scrollTo(0, 0);
+  });
+  btn('回上一頁', () => home(nick), 'alt');
+}
+
+async function schedule() {
+  screen('班表', '讀取中…');
+  const r = await call('schedule');
+  screen('班表', r.rows.length ? '' : '班表還沒發布喔。');
+  r.rows.forEach(x => app.appendChild(el('div', x.date.slice(5) + '（' + x.week + '）　' + x.names.join('、') + (x.note ? '　⚠ ' + x.note : ''), 'card')));
+}
+
+function register() {
+  screen('歡迎加入', '請填本名和綽號，管理者核准後就能用了。');
+  const real = el('input'); real.type = 'text'; real.placeholder = '真實姓名';
+  const nick = el('input'); nick.type = 'text'; nick.placeholder = '綽號';
+  app.append(real, nick);
+  btn('送出', async b => {
+    b.disabled = true;
+    const r = await call('register', { real: real.value, nick: nick.value });
+    if (r.ok) route(r); else { $('msg').textContent = r.msg; b.disabled = false; }
+  });
+}
+
+function route(r) {
+  if (!r.ok) return screen('出了點狀況', r.msg);
+  if (r.status === 'new') return register();
+  if (r.status === 'pending') return screen('等待核准', '資料收到了，核准後再回來按一次。');
+  if (r.status !== 'active') return screen('無法使用', '這個帳號目前沒有權限。');
+  if (new URLSearchParams(location.search).get('view') === 'schedule') return schedule();
+  home(r.nick);
+}
+
+(async () => {
+  try {
+    await liff.init({ liffId: LIFF_ID });
+    if (!liff.isLoggedIn()) return liff.login({ redirectUri: location.href });
+    route(await call('me'));
+  } catch (e) { screen('開啟失敗', '請從官方 LINE 的按鈕重新打開。'); }
+})();
+</script>
+</body>
+</html>
