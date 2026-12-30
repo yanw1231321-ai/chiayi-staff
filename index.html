@@ -69,22 +69,27 @@
   .file button{background:none;border:0;font-size:18px;color:var(--sub);padding:0 4px}
   #files{margin:0 0 16px}
   @media (prefers-reduced-motion:reduce){.loading i,.busy::after,#sub.spin::after{animation:none}}
-  .up-mask{position:fixed;inset:0;z-index:9;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:rgba(255,255,255,.96);animation:fade .2s ease-out}
-  .up-mask svg{width:148px;height:148px}
-  .up-mask circle{fill:none;stroke-width:6;stroke-linecap:round}
-  .up-mask .bg{stroke:var(--line)}
-  .up-mask .bar{stroke:url(#g);stroke-dasharray:327;stroke-dashoffset:327;transform:rotate(-90deg);transform-origin:center;transition:stroke-dashoffset .35s ease-out}
-  .up-mask.wait .bar{stroke-dashoffset:245!important;transition:none;animation:spin 1s linear infinite}
-  .up-mask .num{font:700 30px/1 system-ui,sans-serif;text-anchor:middle;dominant-baseline:central}
-  .up-mask .ok{fill:none;stroke:url(#g);stroke-width:7;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:80;stroke-dashoffset:80}
-  .up-mask.done .ok{animation:draw .45s ease-out .1s forwards}
-  .up-mask.done .num{display:none}
-  .up-mask b{font-size:17px;letter-spacing:.08em}
-  .up-mask small{font-size:13px;color:var(--sub);margin-top:-10px}
-  @keyframes spin{from{transform:rotate(-90deg)}to{transform:rotate(270deg)}}
-  @keyframes draw{to{stroke-dashoffset:0}}
+  .up-mask{position:fixed;inset:0;z-index:9;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(10,12,35,.62);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);touch-action:none;animation:fade .2s ease-out}
+  .card{width:100%;max-width:340px;max-height:88vh;overflow:auto;background:#fff;border-radius:18px;padding:28px 22px 22px;text-align:center}
+  .card h2{margin:0;font-size:20px;letter-spacing:.06em}
+  .card p{margin:8px 0 0;font-size:13px;color:var(--sub);line-height:1.7}
+  .card .num{margin:18px 0 10px;font:700 44px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+  .track{height:12px;border-radius:6px;background:var(--line);overflow:hidden}
+  .fill{height:100%;width:0;border-radius:6px;background:repeating-linear-gradient(115deg,rgba(255,255,255,.35) 0 8px,transparent 8px 18px),var(--grad);background-size:36px 100%,100% 100%;transition:width .35s ease-out;animation:stripe .7s linear infinite}
+  .steps{margin:18px 0 0;text-align:left}
+  .step{display:flex;justify-content:space-between;gap:12px;padding:10px 2px;border-top:1px solid var(--line);font-size:14px;color:var(--sub)}
+  .step.now{color:inherit;font-weight:700}
+  .step.ok span:last-child{color:#12a15f;font-weight:700}
+  .card .warn{margin-top:14px;padding:10px;border-radius:10px;background:#fff0f7;color:#d0006f;font-weight:700}
+  .card .mark{width:76px;height:76px;margin:0 auto 14px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:40px;font-weight:700;color:#fff;animation:pop-in .45s cubic-bezier(.3,1.6,.5,1)}
+  .card .mark.ok{background:#12a15f}
+  .card .mark.no{background:#e5484d}
+  .card button{margin:16px 0 0;width:100%}
+  .card button + button{margin-top:10px}
+  @keyframes stripe{to{background-position:36px 0,0 0}}
+  @keyframes pop-in{from{transform:scale(.3);opacity:0}}
   @keyframes fade{from{opacity:0}}
-  @media (prefers-reduced-motion:reduce){.up-mask,.up-mask .bar{animation:none!important}.up-mask.done .ok{animation:none;stroke-dashoffset:0}}
+  @media (prefers-reduced-motion:reduce){.up-mask,.fill,.card .mark{animation:none}}
 </style>
 <script>document.documentElement.style.setProperty('--t', -(Date.now() % 1200 + 1200) + 'ms');</script>
 </head>
@@ -319,18 +324,35 @@ function put(url, file, progress) {
   });
 }
 
-// 上傳中的畫面：圓環跑百分比，送完打勾
-function uploadMask() {
-  const m = el('div', '', 'up-mask'); m.setAttribute('role', 'status');
-  m.innerHTML = '<svg viewBox="0 0 120 120"><defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="120" y2="120"><stop offset="0" stop-color="#ff00a0"/><stop offset=".5" stop-color="#872fc9"/><stop offset="1" stop-color="#464bff"/></linearGradient></defs><circle class="bg" cx="60" cy="60" r="52"/><circle class="bar" cx="60" cy="60" r="52"/><text class="num" x="60" y="60"></text><path class="ok" d="M38 61l15 15 30-31"/></svg><b></b><small></small>';
-  document.body.appendChild(m);
-  const q = s => m.querySelector(s);
-  const words = (title, hint) => { q('b').textContent = title; q('small').textContent = hint || ''; };
+// 送出中的畫面：蓋住整頁不能點；只有後台回覆收到了才顯示完成
+function sendCard(files) {
+  const mask = el('div', '', 'up-mask'), card = el('div', '', 'card');
+  mask.setAttribute('role', 'alertdialog'); mask.appendChild(card); document.body.appendChild(mask);
+  const put = (tag, text, cls) => { const e = el(tag, text, cls); card.appendChild(e); return e; };
+  put('h2', files.length ? '上傳中，還沒完成' : '送出中');
+  const num = put('div', '0%', 'num');
+  const fill = put('div', '', 'track').appendChild(el('div', '', 'fill'));
+  const list = put('div', '', 'steps'), count = {};
+  const rows = files.map(f => f.file.type.startsWith('video/') ? '影片' : '照片')
+    .map(k => k + ' ' + (count[k] = (count[k] || 0) + 1)).concat('回報內容').map(name => {
+      const row = el('div', '', 'step'); row.append(el('span', name), el('span', '等待中')); list.appendChild(row); return row;
+    });
+  put('p', '請不要關閉或滑走這個畫面，關掉就沒有送出。', 'warn');
+  const hold = e => { e.preventDefault(); e.returnValue = ''; };
+  addEventListener('beforeunload', hold);
+  let lock = null;
+  if (navigator.wakeLock) navigator.wakeLock.request('screen').then(l => { lock = l; }).catch(() => {});
+  const release = () => { removeEventListener('beforeunload', hold); if (lock) lock.release().catch(() => {}); };
+  const end = (kind, title, text, buttons) => new Promise(done => {
+    release(); card.textContent = '';
+    put('div', kind === 'ok' ? '✓' : '!', 'mark ' + kind); put('h2', title); put('p', text);
+    buttons.forEach(t => { const b = put('button', t[0], t[2]); b.onclick = () => { mask.remove(); done(t[1]); }; });
+  });
   return {
-    progress(p, title) { m.className = 'up-mask'; q('.bar').style.strokeDashoffset = 327 * (1 - p / 100); q('.num').textContent = Math.round(p) + '%'; words(title, '畫面先不要關喔'); },
-    wait(title) { m.className = 'up-mask wait'; q('.num').textContent = ''; words(title, '畫面先不要關喔'); },
-    finish(title) { m.className = 'up-mask done'; q('.bar').style.strokeDashoffset = 0; words(title); return new Promise(done => setTimeout(() => { m.remove(); done(); }, 1400)); },
-    close() { m.remove(); }
+    percent(p) { const n = Math.floor(p); num.textContent = n + '%'; fill.style.width = n + '%'; },
+    step(i, state, done) { rows[i].className = 'step ' + (done ? 'ok' : 'now'); rows[i].lastChild.textContent = state; },
+    done(text) { return end('ok', '上傳完成', text, [['好，我知道了', false, 'main']]); },
+    fail(text) { return end('no', '沒有上傳成功', text, [['再試一次', true, 'main'], ['回上一頁', false, 'line']]); }
   };
 }
 
@@ -371,36 +393,47 @@ function reportPage() {
     pick.value = ''; showFiles();
     if ($('msg').textContent) window.scrollTo(0, 0);
   };
-  btn('送出', async b => {
+  const submit = btn('送出', async b => {
     if (!picked.type || !picked.area || !text.value.trim()) { $('msg').textContent = '類型、地點和內容都要填喔。'; return window.scrollTo(0, 0); }
     const done = busy(b, '送出中');
     $('msg').textContent = '';
-    const mask = files.length ? uploadMask() : null;
+    const card = sendCard(files);
+    // 進度照檔案大小算；後台回覆收到了才到 100%
+    const total = files.reduce((a, f) => a + f.file.size, 0);
+    let sent = 0;
     try {
       // 先傳檔案（傳過的不重傳），再送文字
       for (let i = 0; i < files.length; i++) {
         const f = files[i];
-        if (f.id) continue;
-        const kind = f.file.type.startsWith('video/') ? '影片' : '照片';
-        const label = '上傳' + kind + (files.length > 1 ? '　' + (i + 1) + ' / ' + files.length : '');
-        const whole = p => (i * 100 + p) / files.length;
-        mask.wait('準備' + kind);
-        const ready = await shrink(f.file);
-        const s = await call('uploadStart', { name: ready.name, type: ready.type, size: ready.size });
-        if (!s.ok) throw new Error(s.msg);
-        mask.progress(whole(0), label);
-        f.id = await put(s.url, ready, p => mask.progress(whole(p), label));
+        const at = p => card.percent((sent + f.file.size * p / 100) / total * 95);
+        if (!f.id) {
+          card.step(i, '準備中');
+          const ready = await shrink(f.file);
+          const s = await call('uploadStart', { name: ready.name, type: ready.type, size: ready.size });
+          if (!s.ok) throw new Error(s.msg);
+          f.id = await put(s.url, ready, p => { at(Math.min(p, 99)); card.step(i, '上傳中 ' + Math.min(p, 99) + '%'); });
+          if (!f.id) throw new Error('');
+        }
+        at(100); sent += f.file.size;
+        card.step(i, '✓ 已上傳', true);
       }
-      if (mask) mask.wait('送出中');
+      card.step(files.length, '送出中');
+      card.percent(files.length ? 96 : 60);
       const r = await call('report', { type: picked.type, area: picked.area, text: text.value, files: files.map(f => f.id) });
-      if (mask && r.ok) await mask.finish('收到了');
+      if (!r.ok) throw new Error(r.msg);
+      card.step(files.length, '✓ 已送出', true);
+      card.percent(100);
+      await new Promise(next => setTimeout(next, 500));
+      const n = files.length;
+      text.value = ''; files = []; showFiles(); done();
+      await card.done((n ? n + ' 個檔案和回報內容都收到了。' : '回報內容收到了。') + '謝謝回報！');
       $('msg').textContent = r.msg;
-      if (r.ok) { text.value = ''; files = []; showFiles(); }
+      window.scrollTo(0, 0);
     } catch (e) {
-      $('msg').textContent = e && e.message && /[一-鿿]/.test(e.message) ? e.message : '送出失敗，請再按一次。';
+      done();
+      const why = e && e.message && /[一-鿿]/.test(e.message) ? e.message : '網路中斷了。剛剛填的內容和檔案都還在。';
+      if (await card.fail(why)) submit.click();
     }
-    if (mask) mask.close();
-    done(); window.scrollTo(0, 0);
   });
 }
 
