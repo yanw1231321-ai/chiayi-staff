@@ -398,6 +398,9 @@ function reportPage() {
     const done = busy(b, '送出中');
     $('msg').textContent = '';
     const card = sendCard(files);
+    // 同一次回報的檔案歸在同一個資料夾，重試也沿用同一個時間
+    if (files.length && !files[0].at) files[0].at = Date.now();
+    const at0 = files.length ? files[0].at : 0;
     // 進度照檔案大小算；後台回覆收到了才到 100%
     const total = files.reduce((a, f) => a + f.file.size, 0);
     let sent = 0;
@@ -409,7 +412,7 @@ function reportPage() {
         if (!f.id) {
           card.step(i, '準備中');
           const ready = await shrink(f.file);
-          const s = await call('uploadStart', { name: ready.name, type: ready.type, size: ready.size });
+          const s = await call('uploadStart', { name: ready.name, type: ready.type, size: ready.size, kind: picked.type, area: picked.area, at: at0, no: i + 1 });
           if (!s.ok) throw new Error(s.msg);
           f.id = await put(s.url, ready, p => { at(Math.min(p, 99)); card.step(i, '上傳中 ' + Math.min(p, 99) + '%'); });
           if (!f.id) throw new Error('');
