@@ -74,6 +74,11 @@ const app = $('app');
 function el(tag, text, cls) { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; }
 function add(tag, text, cls) { const e = el(tag, text, cls); app.appendChild(e); return e; }
 function btn(text, fn, cls) { const b = add('button', text, cls || 'main'); b.onclick = () => fn(b); return b; }
+// 上次看到的班表先存在手機裡，下次點開馬上有畫面，再背景更新
+let viewing = null;
+const saved = () => { try { return JSON.parse(localStorage.getItem('sched')); } catch (e) { return null; } };
+const save = data => { try { localStorage.setItem('sched', JSON.stringify({ me, data })); } catch (e) {} };
+const forget = () => { try { localStorage.removeItem('sched'); } catch (e) {} };
 function screen(eyebrow, title, sub) {
   $('eyebrow').textContent = eyebrow; $('title').textContent = title; $('sub').textContent = sub || '';
   app.textContent = ''; add('div').id = 'msg'; window.scrollTo(0, 0);
@@ -106,6 +111,7 @@ let me = {};
 const times = c => '上班 ' + (c && c.in || '—') + '　下班 ' + (c && c.out || '—') + (c && c.wait ? '（待確認）' : '');
 function showToday() { const t = $('today'); if (t) t.textContent = '今天　' + times(me.today); }
 function home(nick) {
+  viewing = null;
   screen(me.venue + '館｜CLOCK IN', '嗨，' + nick, new Date().toLocaleDateString('zh-TW', { month: 'long', day: 'numeric', weekday: 'long' }));
   add('div').id = 'today'; showToday();
   btn('打卡上班', b => clock('上班', b));
@@ -146,17 +152,16 @@ async function leave(nick) {
   btn('回上一頁', () => home(nick), 'link');
 }
 
-async function schedule(nick) {
-  screen('SCHEDULE', '班表', '讀取中…');
-  const r = await load('schedule', nick);
-  if (!r) return;
+// 畫班表；keep 記住目前在看哪個分頁、哪個月，更新時不會跳掉
+function showSchedule(nick, r, keep, status) {
   const clocks = r.clock || {};
   const months = [...new Set(r.rows.map(x => x.date).concat(Object.keys(clocks)).map(d => d.slice(0, 7)))].sort();
-  const today = r.today || new Date().toLocaleDateString('sv-SE');
-  let mine = true, page = months.indexOf(today.slice(0, 7));
+  const today = new Date().toLocaleDateString('sv-SE');
+  let mine = keep.mine !== false, page = months.indexOf(keep.month || today.slice(0, 7));
   if (page < 0) page = months.length - 1;
   const draw = () => {
-    screen(me.venue + '館｜SCHEDULE', '班表', months.length ? '' : '班表還沒發布喔。');
+    keep.mine = mine; keep.month = months[page];
+    screen(me.venue + '館｜SCHEDULE', '班表', status || (months.length ? '' : '班表還沒發布喔。'));
     if (!months.length) return btn('回首頁', () => home(nick), 'link');
     const tabs = add('div', '', 'tabs');
     [['我的班', true], ['全部', false]].forEach(t => {
@@ -199,6 +204,25 @@ async function schedule(nick) {
     btn('回首頁', () => home(nick), 'link');
   };
   draw();
+}
+
+async function schedule(nick, fresh) {
+  const mark = viewing = {}, keep = {};
+  if (fresh) { save(fresh); return showSchedule(nick, fresh, keep); }
+  const old = saved();
+  if (old && old.me.name === me.name) showSchedule(nick, old.data, keep, '更新中…');
+  else screen('SCHEDULE', '班表', '讀取中…');
+  let r = null;
+  try { r = await call('schedule'); } catch (e) {}
+  if (viewing !== mark) return; // 已經離開班表頁
+  update(nick, r, keep, old);
+}
+
+function update(nick, r, keep, old) {
+  if (r && r.ok) { save(r); return showSchedule(nick, r, keep); }
+  if (old) return showSchedule(nick, old.data, keep, '目前讀不到最新資料，這是上次看到的班表。');
+  screen('NOTICE', '讀不到資料', r && r.msg || '網路可能不穩，請再試一次。');
+  btn('回首頁', () => home(nick), 'link');
 }
 
 // 上一頁／下一頁月份
@@ -326,9 +350,9 @@ function route(r) {
   if (!r.ok) return screen('NOTICE', '出了點狀況', r.msg);
   if (r.status === 'new') return register();
   if (r.status === 'pending') return screen('PENDING', '等待核准', '資料收到了，核准後再回來按一次。');
-  if (r.status !== 'active') return screen('NOTICE', '無法使用', '這個帳號目前沒有權限。');
+  if (r.status !== 'active') { forget(); return screen('NOTICE', '無法使用', '這個帳號目前沒有權限。'); }
   const view = new URLSearchParams(location.search).get('view');
-  if (view === 'schedule') return schedule(r.nick);
+  if (view === 'schedule') return schedule(r.nick, r.schedule);
   if (view === 'records') return punchLog(r.nick);
   home(r.nick);
 }
@@ -337,7 +361,17 @@ function route(r) {
   try {
     await liff.init({ liffId: LIFF_ID });
     if (!liff.isLoggedIn()) return liff.login({ redirectUri: location.href });
-    route(await call('me'));
+    const view = new URLSearchParams(location.search).get('view');
+    const old = view === 'schedule' && saved(), keep = {}, mark = viewing = {};
+    // 存起來的「今天打卡」可能是舊的，先不顯示，等新資料
+    if (old) { me = Object.assign({}, old.me, { today: null }); showSchedule(old.me.nick, old.data, keep, '更新中…'); }
+    let r = null;
+    try { r = await call('me', { view }); } catch (e) { if (!old) throw e; }
+    if (!old) return route(r);
+    if (viewing !== mark) { if (r && r.ok && r.status === 'active') { me = r; showToday(); } return; } // 更新回來前已經按了回首頁
+    if (r && r.ok && r.status !== 'active') return route(r);
+    if (r && r.ok) me = r;
+    update(me.nick, r && r.schedule, keep, old);
   } catch (e) { screen('NOTICE', '開啟失敗', '請從官方 LINE 的按鈕重新打開。'); }
 })();
 </script>
