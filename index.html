@@ -147,7 +147,7 @@ async function schedule(nick) {
       if (x.note) who.appendChild(el('em', x.note));
       row.append(day, who);
       // 點一天：看誰可以問代班、誰劃休
-      const roster = [...new Set(r.rows.filter(y => y.date.startsWith(months[page])).flatMap(y => y.names.concat(y.off)))];
+      const roster = [...new Set((r.roster || []).concat(r.rows.filter(y => y.date.startsWith(months[page])).flatMap(y => y.names.concat(y.off))))];
       const free = roster.filter(n => !x.names.includes(n) && !x.off.includes(n));
       const more = el('em', '可以問代班：' + (free.join('、') || '沒有人') + '\n已劃休：' + (x.off.join('、') || '沒有人'));
       more.style.whiteSpace = 'pre-line'; more.style.display = 'none'; who.appendChild(more);
@@ -189,4 +189,3 @@ function route(r) {
 </script>
 </body>
 </html>
-
