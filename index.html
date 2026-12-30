@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>嘉創工作人員</title>
+<title>一起下地獄 工作人員</title>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <style>
   :root{--ink:#090b20;--sub:#8b8ea0;--line:#dfe2e9;--violet:#872fc9;--grad:linear-gradient(90deg,#ff00a0,#872fc9,#464bff)}
@@ -88,11 +88,13 @@ async function clock(type, button) {
   app.querySelectorAll('button').forEach(b => b.disabled = false);
 }
 
+let me = {};
 function home(nick) {
-  screen('CLOCK IN', '嗨，' + nick, new Date().toLocaleDateString('zh-TW', { month: 'long', day: 'numeric', weekday: 'long' }));
+  screen(me.venue + '館｜CLOCK IN', '嗨，' + nick, new Date().toLocaleDateString('zh-TW', { month: 'long', day: 'numeric', weekday: 'long' }));
   btn('打卡上班', b => clock('上班', b));
   btn('打卡下班', b => clock('下班', b), 'line');
-  btn('我要請假', () => leave(nick), 'link');
+  if (me.leave) btn('我要請假', () => leave(nick), 'link');
+  btn('看班表', () => schedule(nick), 'link');
   add('div', '打卡時會讀取當下位置，只用來確認是否在場館。').id = 'note';
 }
 
@@ -125,7 +127,7 @@ async function schedule(nick) {
   let mine = true, page = months.indexOf(thisMonth);
   if (page < 0) page = months.length - 1;
   const draw = () => {
-    screen('SCHEDULE', '班表', months.length ? '' : '班表還沒發布喔。');
+    screen(me.venue + '館｜SCHEDULE', '班表', months.length ? '' : '班表還沒發布喔。');
     if (!months.length) return;
     const tabs = add('div', '', 'tabs');
     [['我的班', true], ['全部', false]].forEach(t => {
@@ -134,15 +136,22 @@ async function schedule(nick) {
     const pager = add('div', '', 'pager');
     const arrow = (text, step) => { const b = el('button', text); b.disabled = !months[page + step]; b.onclick = () => { page += step; draw(); }; return b; };
     pager.append(arrow('‹', -1), el('span', ym(months[page])), arrow('›', 1));
-    const list = r.rows.filter(x => x.date.startsWith(months[page]) && (!mine || x.names.includes(nick)));
+    add('div', '點某一天，看可以找誰代班。', '').id = 'note';
+    const list = r.rows.filter(x => x.date.startsWith(months[page]) && (!mine || x.names.includes(me.name)));
     if (!list.length) add('div', '這個月沒有你的班。', '').id = 'note';
     list.forEach(x => {
       const row = add('div', '', 'row'), day = el('b', String(Number(x.date.slice(8)))), who = el('div');
       day.appendChild(el('small', '週' + x.week));
-      const names = mine ? x.names.filter(n => n !== nick) : x.names;
+      const names = mine ? x.names.filter(n => n !== me.name) : x.names.map(n => n === me.name ? n + '（我）' : n);
       who.textContent = mine ? (names.length ? '同班　' + names.join('、') : '只有你') : names.join('、');
       if (x.note) who.appendChild(el('em', x.note));
       row.append(day, who);
+      // 點一天：看誰可以問代班、誰劃休
+      const roster = [...new Set(r.rows.filter(y => y.date.startsWith(months[page])).flatMap(y => y.names.concat(y.off)))];
+      const free = roster.filter(n => !x.names.includes(n) && !x.off.includes(n));
+      const more = el('em', '可以問代班：' + (free.join('、') || '沒有人') + '\n已劃休：' + (x.off.join('、') || '沒有人'));
+      more.style.whiteSpace = 'pre-line'; more.style.display = 'none'; who.appendChild(more);
+      row.onclick = () => { more.style.display = more.style.display ? '' : 'none'; };
     });
   };
   draw();
@@ -161,6 +170,7 @@ function register() {
 }
 
 function route(r) {
+  if (r.ok) me = r;
   if (!r.ok) return screen('NOTICE', '出了點狀況', r.msg);
   if (r.status === 'new') return register();
   if (r.status === 'pending') return screen('PENDING', '等待核准', '資料收到了，核准後再回來按一次。');
