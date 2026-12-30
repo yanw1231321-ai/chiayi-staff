@@ -4,7 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>一起下地獄 工作人員</title>
-<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <style>
   :root{--ink:#090b20;--sub:#8b8ea0;--line:#dfe2e9;--violet:#872fc9;--grad:linear-gradient(90deg,#ff00a0,#872fc9,#464bff)}
   *{box-sizing:border-box}
@@ -23,8 +22,6 @@
   .main,.line{display:block;width:100%;margin:0 0 12px;padding:19px;font-size:17px;font-weight:700;letter-spacing:.2em;border-radius:4px}
   .main{border:0;background:var(--grad);color:#fff}
   .line{background:#fff;border:1px solid var(--ink)}
-  .link{display:flex;justify-content:space-between;width:100%;background:none;border:0;border-bottom:1px solid var(--line);padding:20px 2px;font-size:15px;letter-spacing:.1em}
-  .link::after{content:"→";color:var(--sub)}
   input[type=text]{width:100%;font:inherit;font-size:17px;color:var(--ink);padding:14px 2px;margin-bottom:12px;border:0;border-bottom:1px solid var(--line);border-radius:0;outline:0}
   input[type=text]:focus{border-bottom-color:var(--violet)}
   .days{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:28px}
@@ -44,16 +41,12 @@
   .row em{display:block;font-style:normal;font-size:12px;color:var(--violet)}
   .row .clock{font-size:14px;font-weight:700;font-variant-numeric:tabular-nums}
   .row.now{background:#f7f2fc}
-  .seg{display:flex;gap:8px;margin-bottom:4px}
-  .seg button,.chip{background:#fff;border:1px solid var(--line);border-radius:999px;padding:8px 16px;font-size:14px}
-  .seg button.on,.chip.on{background:var(--ink);border-color:var(--ink);color:#fff}
-  .chip{margin:0 6px 6px 0;padding:6px 12px}
-  .chip.off{border-style:dashed;color:var(--sub);text-decoration:line-through}
-  .chip.on.off{background:#c2255c;border-color:#c2255c;color:#fff;text-decoration:none}
-  .row .body{flex:1;min-width:0}
-  input.memo{margin:2px 0 0;font-size:13px;padding:6px 2px}
-  .row em.short{color:#c2255c}
-  .gap{margin-top:14px}
+  .seg{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+  .seg button{background:#fff;border:1px solid var(--line);border-radius:999px;padding:8px 16px;font-size:14px}
+  .seg button.on{background:var(--ink);border-color:var(--ink);color:#fff}
+  .label{font-size:12px;color:var(--sub);margin:4px 0 8px;letter-spacing:.14em}
+  textarea{width:100%;min-height:110px;font:inherit;font-size:16px;color:var(--ink);padding:12px;margin-bottom:16px;border:1px solid var(--line);border-radius:4px;outline:0}
+  textarea:focus{border-color:var(--violet)}
   #today{font-size:15px;font-weight:700;margin-bottom:16px;font-variant-numeric:tabular-nums}
 </style>
 </head>
@@ -68,65 +61,136 @@
 // 這兩個不是密碼，部署後填上
 const LIFF_ID = '2013435342-LmqHN8Jy';
 const API = 'https://script.google.com/macros/s/AKfycbxArMOqXd9kFHuAu61GfxgRVF1W3VZXOSdSWDwNGYNgBQnzIaGT_7aZmBUqqQmuR6K0dQ/exec';
+const SDK = 'https://static.line-scdn.net/liff/edge/2/sdk.js';
 
 const $ = id => document.getElementById(id);
 const app = $('app');
 function el(tag, text, cls) { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; }
 function add(tag, text, cls) { const e = el(tag, text, cls); app.appendChild(e); return e; }
 function btn(text, fn, cls) { const b = add('button', text, cls || 'main'); b.onclick = () => fn(b); return b; }
-// 上次看到的班表先存在手機裡，下次點開馬上有畫面，再背景更新
-let viewing = null;
-const saved = () => { try { return JSON.parse(localStorage.getItem('sched')); } catch (e) { return null; } };
-const save = data => { try { localStorage.setItem('sched', JSON.stringify({ me, data })); } catch (e) {} };
-const forget = () => { try { localStorage.removeItem('sched'); } catch (e) {} };
 function screen(eyebrow, title, sub) {
   $('eyebrow').textContent = eyebrow; $('title').textContent = title; $('sub').textContent = sub || '';
-  app.textContent = ''; add('div').id = 'msg'; window.scrollTo(0, 0);
+  app.textContent = ''; add('div').id = 'msg';
 }
+const note = text => { add('div', text).id = 'note'; };
 const ym = v => v.slice(0, 4) + ' 年 ' + Number(v.slice(5, 7)) + ' 月';
+const todayStr = () => new Date().toLocaleDateString('sv-SE');
+const weekOf = d => '日一二三四五六'.charAt(new Date(d + 'T12:00:00').getDay());
+const dayCell = (date, week) => { const b = el('b', String(Number(date.slice(8)))); b.appendChild(el('small', '週' + week)); return b; };
+const times = c => '上班 ' + (c && c.in || '—') + '　下班 ' + (c && c.out || '—') + (c && c.wait ? '（待確認）' : '');
+function seg(items, current, pick) {
+  const box = add('div', '', 'seg');
+  items.forEach(t => { const b = el('button', t[0], t[1] === current ? 'on' : ''); b.onclick = () => pick(t[1]); box.appendChild(b); });
+}
+
+// 這一頁要開哪個功能：第一次進來時參數藏在 liff.state 裡
+function viewName() {
+  const q = new URLSearchParams(location.search);
+  const state = q.get('liff.state') || '';
+  return q.get('view') || new URLSearchParams(state.slice(state.indexOf('?') + 1)).get('view') || '';
+}
+
+let me = {};
+// 上次看到的班表先存在手機裡，下次一點開就有畫面，再背景更新
+const saved = () => { try { return JSON.parse(localStorage.getItem('sched2')); } catch (e) { return null; } };
+const save = data => { try { localStorage.setItem('sched2', JSON.stringify({ me: { name: me.name, venue: me.venue }, data })); } catch (e) {} };
+const forget = () => { try { localStorage.removeItem('sched2'); localStorage.removeItem('sched'); } catch (e) {} };
 
 async function call(action, data) {
   const res = await fetch(API, { method: 'POST', body: JSON.stringify(Object.assign({ action, idToken: liff.getIDToken() }, data)) });
   return res.json();
 }
 
+// 讀不到資料時給重試，不要卡在「讀取中」
+function failed(r, again) {
+  screen('NOTICE', '讀不到資料', r && r.msg || '網路可能不穩，請再試一次。');
+  btn('再試一次', again, 'line');
+}
+async function load(action, data, again) {
+  let r = null;
+  try { r = await call(action, data); } catch (e) {}
+  if (r && r.ok) return r;
+  failed(r, again);
+  return null;
+}
+
+/* ---------- 打卡 ---------- */
 function position() {
   return new Promise(done => navigator.geolocation.getCurrentPosition(
     p => done({ lat: p.coords.latitude, lng: p.coords.longitude }),
     () => done({}), { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }));
 }
-
-async function clock(type, button) {
+async function clock(type) {
   app.querySelectorAll('button').forEach(b => b.disabled = true);
   $('msg').textContent = '定位中，請稍等…';
   try {
     const r = await call('clock', Object.assign({ type }, await position()));
     $('msg').textContent = r.msg;
-    if (r.today !== undefined) { me.today = r.today; showToday(); }
+    if (r.today !== undefined) $('today').textContent = '今天　' + times(r.today);
   } catch (e) { $('msg').textContent = '送出失敗，請再按一次。'; }
   app.querySelectorAll('button').forEach(b => b.disabled = false);
 }
-
-let me = {};
-const times = c => '上班 ' + (c && c.in || '—') + '　下班 ' + (c && c.out || '—') + (c && c.wait ? '（待確認）' : '');
-function showToday() { const t = $('today'); if (t) t.textContent = '今天　' + times(me.today); }
-function home(nick) {
-  viewing = null;
-  screen(me.venue + '館｜CLOCK IN', '嗨，' + nick, new Date().toLocaleDateString('zh-TW', { month: 'long', day: 'numeric', weekday: 'long' }));
-  add('div').id = 'today'; showToday();
-  btn('打卡上班', b => clock('上班', b));
-  btn('打卡下班', b => clock('下班', b), 'line');
-  if (me.leave) btn('我要請假', () => leave(nick), 'link');
-  btn('班表', () => schedule(nick), 'link');
-  btn('打卡紀錄', () => punchLog(nick), 'link');
-  btn('工作手冊', () => { location.href = 'manual.html'; }, 'link');
-  if (me.admin) btn('排班管理', () => manage(nick), 'link');
-  add('div', '打卡時會讀取當下位置，只用來確認是否在場館。').id = 'note';
+function clockPage() {
+  screen(me.venue + '館｜CLOCK IN', '嗨，' + me.nick, new Date().toLocaleDateString('zh-TW', { month: 'long', day: 'numeric', weekday: 'long' }));
+  add('div', '今天　' + times(me.today)).id = 'today';
+  btn('打卡上班', () => clock('上班'));
+  btn('打卡下班', () => clock('下班'), 'line');
 }
 
-async function leave(nick) {
-  screen('TIME OFF', '請假', '讀取中…');
-  const r = await load('leaveInfo', nick);
+/* ---------- 班表：只看這個月和下個月 ---------- */
+const sched = { mine: true, month: '', data: null, status: '', clocks: {} };
+function drawSchedule() {
+  const r = sched.data, today = todayStr();
+  const now = new Date();
+  const months = [0, 1].map(n => new Date(now.getFullYear(), now.getMonth() + n, 1).toLocaleDateString('sv-SE').slice(0, 7));
+  if (!months.includes(sched.month)) sched.month = months[0];
+  screen(me.venue + '館｜SCHEDULE', '班表', sched.status);
+  const tabs = add('div', '', 'tabs');
+  [['我的班', true], ['全部', false]].forEach(t => {
+    const b = el('button', t[0], sched.mine === t[1] ? 'on' : ''); b.onclick = () => { sched.mine = t[1]; drawSchedule(); }; tabs.appendChild(b);
+  });
+  add('div').style.height = '18px';
+  seg(months.map(m => [Number(m.slice(5)) + ' 月', m]), sched.month, m => { sched.month = m; drawSchedule(); });
+  const inMonth = r.rows.filter(x => x.date.startsWith(sched.month));
+  const list = inMonth.filter(x => !sched.mine || x.names.includes(me.name));
+  if (!inMonth.length) return note('這個月的班表還沒發布。');
+  if (!list.length) return note('這個月沒有你的班。');
+  note(sched.mine ? '點某一天，可以看找誰代班。' : '全部人的排班。點某一天，可以看找誰代班。');
+  const roster = [...new Set((r.roster || []).concat(inMonth.flatMap(y => y.names.concat(y.off))))];
+  list.forEach(x => {
+    const row = add('div', '', x.date === today ? 'row now' : 'row'), who = el('div');
+    const names = sched.mine ? x.names.filter(n => n !== me.name) : x.names.map(n => n === me.name ? n + '（我）' : n);
+    who.appendChild(el('span', sched.mine ? (names.length ? '同班　' + names.join('、') : '只有你') : names.join('、') || '還沒排'));
+    const c = sched.mine && sched.clocks[x.date];
+    if (c) who.appendChild(el('div', times(c), 'clock'));
+    if (x.note) who.appendChild(el('em', x.note));
+    const free = roster.filter(n => !x.names.includes(n) && !x.off.includes(n));
+    const more = el('em', '可以問代班：' + (free.join('、') || '沒有人') + '\n已請假：' + (x.off.join('、') || '沒有人'));
+    more.style.whiteSpace = 'pre-line'; more.style.display = 'none'; who.appendChild(more);
+    row.onclick = () => { more.style.display = more.style.display ? '' : 'none'; };
+    row.append(dayCell(x.date, x.week), who);
+  });
+}
+function showSchedule(data, status) { sched.data = data; sched.status = status || ''; drawSchedule(); }
+// 我的打卡時間晚一步補上，不拖慢班表
+async function addClocks() {
+  try {
+    const h = await call('history', {});
+    if (!h.ok) return;
+    h.rows.forEach(x => { sched.clocks[x.date] = x; });
+    if (h.rows.length) drawSchedule();
+  } catch (e) {}
+}
+function updateSchedule(r, old, again) {
+  if (r && r.ok) { save(r); showSchedule(r); return addClocks(); }
+  if (old) return showSchedule(old.data, '目前讀不到最新資料，這是上次看到的班表。');
+  failed(r, again);
+}
+
+/* ---------- 請假 ---------- */
+async function leavePage(ready) {
+  if (!ready) screen('TIME OFF', '請假', '讀取中…');
+  const r = ready && ready.ok ? ready : await load('leaveInfo', {}, () => leavePage());
   if (!r) return;
   screen('TIME OFF', ym(r.month) + '請假', r.real + '\n' + r.deadline.slice(5).replace('-', ' / ') + ' 截止，點選不能上班的日子（最多 ' + r.max + ' 天）\n沒點的日子就是可以上班');
   const grid = add('div', '', 'days');
@@ -149,190 +213,59 @@ async function leave(nick) {
     catch (e) { $('msg').textContent = '送出失敗，請再按一次。'; }
     b.disabled = false; window.scrollTo(0, 0);
   });
-  btn('回上一頁', () => home(nick), 'link');
 }
 
-// 畫班表；keep 記住目前在看哪個分頁、哪個月，更新時不會跳掉
-function showSchedule(nick, r, keep, status) {
-  const clocks = r.clock || {};
-  const months = [...new Set(r.rows.map(x => x.date).concat(Object.keys(clocks)).map(d => d.slice(0, 7)))].sort();
-  const today = new Date().toLocaleDateString('sv-SE');
-  let mine = keep.mine !== false, page = months.indexOf(keep.month || today.slice(0, 7));
-  if (page < 0) page = months.length - 1;
-  const draw = () => {
-    keep.mine = mine; keep.month = months[page];
-    screen(me.venue + '館｜SCHEDULE', '班表', status || (months.length ? '' : '班表還沒發布喔。'));
-    if (!months.length) return btn('回首頁', () => home(nick), 'link');
-    const tabs = add('div', '', 'tabs');
-    [['我的班', true], ['全部', false]].forEach(t => {
-      const b = el('button', t[0], mine === t[1] ? 'on' : ''); b.onclick = () => { mine = t[1]; draw(); }; tabs.appendChild(b);
-    });
-    const pager = add('div', '', 'pager');
-    const arrow = (text, step) => { const b = el('button', text); b.disabled = !months[page + step]; b.onclick = () => { page += step; draw(); }; return b; };
-    pager.append(arrow('‹', -1), el('span', ym(months[page])), arrow('›', 1));
-    add('div', mine ? '有班和有打卡的日子都在這裡，點有班的那天可以找代班。' : '點某一天，看可以找誰代班。').id = 'note';
-    const inMonth = r.rows.filter(x => x.date.startsWith(months[page]));
-    let list = inMonth.filter(x => !mine || x.names.includes(me.name));
-    if (mine) {
-      // 有打卡但班表上沒有自己的日子也要看得到
-      Object.keys(clocks).filter(d => d.startsWith(months[page]) && !list.some(x => x.date === d)).forEach(d =>
-        list.push({ date: d, week: '日一二三四五六'.charAt(new Date(d + 'T12:00:00').getDay()), names: [], off: [], extra: true }));
-      list.sort((a, b) => a.date.localeCompare(b.date));
-    }
-    if (!list.length) add('div', '這個月沒有你的班，也沒有打卡紀錄。').id = 'note';
-    list.forEach(x => {
-      const row = add('div', '', x.date === today ? 'row now' : 'row'), day = el('b', String(Number(x.date.slice(8)))), who = el('div');
-      day.appendChild(el('small', '週' + x.week));
-      const names = mine ? x.names.filter(n => n !== me.name) : x.names.map(n => n === me.name ? n + '（我）' : n);
-      if (x.extra) who.appendChild(el('span', '班表上沒有你'));
-      else who.appendChild(el('span', mine ? (names.length ? '同班　' + names.join('、') : '只有你') : names.join('、')));
-      if (mine) {
-        const c = clocks[x.date];
-        if (c) who.appendChild(el('div', times(c) + (r.test ? '（測試）' : ''), 'clock'));
-        else if (x.date < today) who.appendChild(el('div', '沒有打卡紀錄', 'clock'));
-      }
-      if (x.note) who.appendChild(el('em', x.note));
-      row.append(day, who);
-      if (x.extra) return;
-      // 點一天：看誰可以問代班、誰劃休
-      const roster = [...new Set((r.roster || []).concat(inMonth.flatMap(y => y.names.concat(y.off))))];
-      const free = roster.filter(n => !x.names.includes(n) && !x.off.includes(n));
-      const more = el('em', '可以問代班：' + (free.join('、') || '沒有人') + '\n已劃休：' + (x.off.join('、') || '沒有人'));
-      more.style.whiteSpace = 'pre-line'; more.style.display = 'none'; who.appendChild(more);
-      row.onclick = () => { more.style.display = more.style.display ? '' : 'none'; };
-    });
-    btn('回首頁', () => home(nick), 'link');
-  };
-  draw();
-}
-
-async function schedule(nick, fresh) {
-  const mark = viewing = {}, keep = {};
-  if (fresh) { save(fresh); return showSchedule(nick, fresh, keep); }
-  const old = saved();
-  if (old && old.me.name === me.name) showSchedule(nick, old.data, keep, '更新中…');
-  else screen('SCHEDULE', '班表', '讀取中…');
-  let r = null;
-  try { r = await call('schedule'); } catch (e) {}
-  if (viewing !== mark) return; // 已經離開班表頁
-  update(nick, r, keep, old);
-}
-
-function update(nick, r, keep, old) {
-  if (r && r.ok) { save(r); return showSchedule(nick, r, keep); }
-  if (old) return showSchedule(nick, old.data, keep, '目前讀不到最新資料，這是上次看到的班表。');
-  screen('NOTICE', '讀不到資料', r && r.msg || '網路可能不穩，請再試一次。');
-  btn('回首頁', () => home(nick), 'link');
-}
-
-// 上一頁／下一頁月份
-function pagerBar(label, prev, next) {
-  const pager = add('div', '', 'pager');
-  const arrow = (text, fn) => { const b = el('button', text); b.disabled = !fn; b.onclick = fn; return b; };
-  pager.append(arrow('‹', prev), el('span', label), arrow('›', next));
-}
-function seg(items, current, pick) {
-  const box = add('div', '', 'seg');
-  items.forEach(t => { const b = el('button', t[0], t[1] === current ? 'on' : ''); b.onclick = () => pick(t[1]); box.appendChild(b); });
-}
-const dayCell = (date, week) => { const b = el('b', String(Number(date.slice(8)))); b.appendChild(el('small', '週' + week)); return b; };
-const weekOf = d => '日一二三四五六'.charAt(new Date(d + 'T12:00:00').getDay());
-
-// 打卡紀錄：選月份看自己的；管理者可看整館
-async function punchLog(nick, month, all, venue) {
-  screen('RECORDS', '打卡紀錄', '讀取中…');
-  const r = await load('history', nick, { month, all: !!all, venue: venue || me.venue });
+/* ---------- 打卡紀錄：只看得到自己的 ---------- */
+async function recordsPage(month, ready) {
+  if (!ready) screen('RECORDS', '打卡紀錄', '讀取中…');
+  const r = ready && ready.ok ? ready : await load('history', { month }, () => recordsPage(month));
   if (!r) return;
   screen(r.venue + '館｜RECORDS', '打卡紀錄', r.test ? '你是測試身分，這裡是測試紀錄。' : '');
-  if (me.admin) seg([['我的', false], ['全員', true]], !!all, v => punchLog(nick, r.month, v, r.venue));
-  if (me.admin && all) seg(me.venues.map(v => [v, v]), r.venue, v => punchLog(nick, r.month, true, v));
   const list = r.months.includes(r.month) ? r.months : r.months.concat(r.month).sort();
   const i = list.indexOf(r.month);
-  pagerBar(ym(r.month), list[i - 1] && (() => punchLog(nick, list[i - 1], all, r.venue)), list[i + 1] && (() => punchLog(nick, list[i + 1], all, r.venue)));
+  const pager = add('div', '', 'pager');
+  const arrow = (text, m) => { const b = el('button', text); b.disabled = !m; b.onclick = () => recordsPage(m); return b; };
+  pager.append(arrow('‹', list[i - 1]), el('span', ym(r.month)), arrow('›', list[i + 1]));
   const total = Math.round(r.rows.reduce((a, x) => a + x.hours, 0) * 10) / 10;
-  add('div', all ? '共 ' + r.rows.length + ' 人次　' + total + ' 小時' : '出勤 ' + r.rows.length + ' 天　在場 ' + total + ' 小時').id = 'note';
-  if (!r.rows.length) add('div', '這個月沒有打卡紀錄。').id = 'note';
+  note('出勤 ' + r.rows.length + ' 天　在場 ' + total + ' 小時');
+  if (!r.rows.length) note('這個月沒有打卡紀錄。');
   r.rows.forEach(x => {
     const row = add('div', '', x.date === r.today ? 'row now' : 'row'), who = el('div');
-    if (all) who.appendChild(el('span', x.name));
     who.appendChild(el('div', times(x), 'clock'));
     if (x.date < r.today && (!x.in || !x.out)) who.appendChild(el('em', x.in ? '漏打下班卡' : '漏打上班卡'));
     row.append(dayCell(x.date, weekOf(x.date)), who);
   });
-  add('div', '時間有錯或漏打，請跟組長說。').id = 'note';
-  btn('回首頁', () => home(nick), 'link');
+  note('時間有錯或漏打，請跟組長說。');
 }
 
-// 排班管理（管理者）
-async function manage(nick, venue, month) {
-  screen('PLANNING', '排班管理', '讀取中…');
-  const r = await load('draftGet', nick, { venue: venue || me.venue, month });
-  if (r) planner(nick, r, false);
-}
-
-function planner(nick, r, dirty, notice) {
-  const y = window.scrollY;
-  screen(r.venue + '館｜PLANNING', '排班管理', r.published ? (r.hasDraft ? '這個月已經發布過，改完要再按「發布班表」。' : '這是目前發布中的班表。') : '還沒發布，工作人員看不到。');
-  $('msg').textContent = notice || '';
-  const leaveOk = () => !dirty || confirm('這個月改了還沒儲存，確定離開？');
-  seg(me.venues.map(v => [v, v]), r.venue, v => { if (leaveOk()) manage(nick, v, r.month); });
-  const i = r.months.indexOf(r.month);
-  pagerBar(ym(r.month), r.months[i - 1] && (() => { if (leaveOk()) manage(nick, r.venue, r.months[i - 1]); }),
-    r.months[i + 1] && (() => { if (leaveOk()) manage(nick, r.venue, r.months[i + 1]); }));
-  add('div', '點名字＝排班／取消。虛線＝那天請假。每天 ' + r.perDay + ' 人。\n目前已核准 ' + r.registered + ' 人，自動排班只排已核准的人。').id = 'note';
-  $('note').style.whiteSpace = 'pre-line';
-  const send = async (action, button) => {
-    app.querySelectorAll('button').forEach(b => b.disabled = true);
-    $('msg').textContent = '處理中…'; window.scrollTo(0, 0);
-    let s = null;
-    try { s = await call(action, { venue: r.venue, month: r.month, days: r.days }); } catch (e) {}
-    if (s && s.ok) return planner(nick, s, false, { draftNew: '已依請假自動排好，確認後再發布。', draftSave: '草稿已儲存。', publish: '班表已發布，也通知工作人員了。' }[action]);
-    planner(nick, r, dirty, s && s.msg || '送出失敗，請再試一次。');
-  };
-  // 按兩次才執行，避免手滑
-  const twice = (text, again, action, cls) => btn(text, b => {
-    if (b.dataset.sure) return send(action, b);
-    b.dataset.sure = 1; b.textContent = again;
-  }, cls);
-  twice('自動排班', '會蓋掉下面的內容，再按一次', 'draftNew', 'line').className = 'line gap';
-  r.days.forEach(d => {
-    const row = add('div', '', 'row'), body = el('div', '', 'body');
-    const count = el('em', '');
-    const tally = () => { count.textContent = d.names.length + ' / ' + r.perDay + ' 人'; count.className = d.names.length < r.perDay ? 'short' : ''; };
-    r.roster.forEach(n => {
-      const c = el('button', n, 'chip' + (d.names.includes(n) ? ' on' : '') + (d.off.includes(n) ? ' off' : ''));
-      c.onclick = () => {
-        if (d.names.includes(n)) d.names = d.names.filter(x => x !== n);
-        else if (d.names.length < 5) d.names = d.names.concat(n);
-        c.classList.toggle('on', d.names.includes(n)); dirty = true;
-        if (/^缺 \d+ 人$/.test(memo.value)) d.note = memo.value = d.names.length < r.perDay ? '缺 ' + (r.perDay - d.names.length) + ' 人' : '';
-        tally();
-      };
-      body.appendChild(c);
+/* ---------- 回報問題 ---------- */
+function reportPage() {
+  screen(me.venue + '館｜REPORT', '回報問題', '看到什麼壞了、缺了、髒了，直接寫。\n客人受傷或緊急狀況請直接找組長。');
+  const picked = { type: '', area: '' };
+  const group = (label, key, items) => {
+    add('div', label, 'label');
+    const box = add('div', '', 'seg');
+    items.forEach(t => {
+      const b = el('button', t); b.onclick = () => { picked[key] = t; box.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); };
+      box.appendChild(b);
     });
-    if (!r.roster.length) body.appendChild(el('span', '還沒有核准的人'));
-    const memo = el('input', '', 'memo'); memo.type = 'text'; memo.placeholder = '備註'; memo.value = d.note || '';
-    memo.oninput = () => { d.note = memo.value; dirty = true; };
-    tally(); body.append(count, memo);
-    row.append(dayCell(d.date, d.week), body);
+  };
+  group('類型', 'type', ['設備故障', '備品不足', '場地清潔', '其他']);
+  group('在哪裡', 'area', ['櫃檯', '系統端', '等候區', 'VR區', '其他']);
+  const text = add('textarea'); text.placeholder = '發生什麼事？例如：3 號頭盔充不進電';
+  btn('送出', async b => {
+    if (!picked.type || !picked.area || !text.value.trim()) { $('msg').textContent = '類型、地點和內容都要填喔。'; return window.scrollTo(0, 0); }
+    b.disabled = true;
+    try {
+      const r = await call('report', { type: picked.type, area: picked.area, text: text.value });
+      $('msg').textContent = r.msg;
+      if (r.ok) text.value = ''; 
+    } catch (e) { $('msg').textContent = '送出失敗，請再按一次。'; }
+    b.disabled = false; window.scrollTo(0, 0);
   });
-  add('div').style.height = '20px';
-  btn('儲存草稿', b => send('draftSave', b), 'line');
-  twice('發布班表', '大家會收到通知，再按一次發布', 'publish');
-  btn('回首頁', () => { if (leaveOk()) home(nick); }, 'link');
-  if (notice === undefined) window.scrollTo(0, y);
 }
 
-// 讀不到資料時給重試，不要卡在「讀取中」
-async function load(action, nick, data) {
-  let r = null;
-  try { r = await call(action, data); } catch (e) {}
-  if (r && r.ok) return r;
-  screen('NOTICE', '讀不到資料', r && r.msg || '網路可能不穩，請再試一次。');
-  btn('回首頁', () => home(nick), 'link');
-  return null;
-}
-
+/* ---------- 進入點 ---------- */
 function register() {
   screen('WELCOME', '歡迎加入', '填寫本名和綽號，管理者核准後就能使用。\n本名請跟班表上的寫法一樣。');
   const real = el('input'); real.type = 'text'; real.placeholder = '真實姓名';
@@ -346,33 +279,42 @@ function register() {
 }
 
 function route(r) {
-  if (r.ok) me = r;
   if (!r.ok) return screen('NOTICE', '出了點狀況', r.msg);
+  me = r;
   if (r.status === 'new') return register();
   if (r.status === 'pending') return screen('PENDING', '等待核准', '資料收到了，核准後再回來按一次。');
   if (r.status !== 'active') { forget(); return screen('NOTICE', '無法使用', '這個帳號目前沒有權限。'); }
-  const view = new URLSearchParams(location.search).get('view');
-  if (view === 'schedule') return schedule(r.nick, r.schedule);
-  if (view === 'records') return punchLog(r.nick);
-  home(r.nick);
+  const view = viewName();
+  if (view === 'schedule') return updateSchedule(r.schedule, null, () => location.reload());
+  if (view === 'leave') return leavePage(r.page);
+  if (view === 'records') return recordsPage(undefined, r.page);
+  if (view === 'report') return reportPage();
+  clockPage();
 }
 
+const loadSdk = () => window.liff ? Promise.resolve() : new Promise((done, fail) => {
+  const s = document.createElement('script'); s.src = SDK; s.onload = done; s.onerror = fail; document.head.appendChild(s);
+});
+
 (async () => {
+  const view = viewName();
+  // 班表：連 LINE 的元件都還沒載入，就先把上次看到的畫出來
+  const old = view === 'schedule' && saved();
+  if (old) { me = old.me; showSchedule(old.data, '更新中…'); }
   try {
+    await loadSdk();
     await liff.init({ liffId: LIFF_ID });
     if (!liff.isLoggedIn()) return liff.login({ redirectUri: location.href });
-    const view = new URLSearchParams(location.search).get('view');
-    const old = view === 'schedule' && saved(), keep = {}, mark = viewing = {};
-    // 存起來的「今天打卡」可能是舊的，先不顯示，等新資料
-    if (old) { me = Object.assign({}, old.me, { today: null }); showSchedule(old.me.nick, old.data, keep, '更新中…'); }
     let r = null;
     try { r = await call('me', { view }); } catch (e) { if (!old) throw e; }
     if (!old) return route(r);
-    if (viewing !== mark) { if (r && r.ok && r.status === 'active') { me = r; showToday(); } return; } // 更新回來前已經按了回首頁
     if (r && r.ok && r.status !== 'active') return route(r);
     if (r && r.ok) me = r;
-    update(me.nick, r && r.schedule, keep, old);
-  } catch (e) { screen('NOTICE', '開啟失敗', '請從官方 LINE 的按鈕重新打開。'); }
+    updateSchedule(r && r.schedule, old, () => location.reload());
+  } catch (e) {
+    if (old) return showSchedule(old.data, '目前讀不到最新資料，這是上次看到的班表。');
+    screen('NOTICE', '開啟失敗', '請從官方 LINE 的按鈕重新打開。');
+  }
 })();
 </script>
 </body>
