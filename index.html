@@ -48,14 +48,31 @@
   textarea{width:100%;min-height:110px;font:inherit;font-size:16px;color:var(--ink);padding:12px;margin-bottom:16px;border:1px solid var(--line);border-radius:4px;outline:0}
   textarea:focus{border-color:var(--violet)}
   #today{font-size:15px;font-weight:700;margin-bottom:16px;font-variant-numeric:tabular-nums}
+  /* 載入動畫：只動縮放與位移，手機很省力 */
+  .loading{display:flex;justify-content:center;gap:5px;padding:18vh 0 0;font-size:24px;font-weight:700;letter-spacing:.04em}
+  .loading i{font-style:normal;animation:pop 1.2s ease-in-out infinite;color:#ff00a0}
+  .loading i:nth-child(2){animation-delay:.1s;color:#d80fad}
+  .loading i:nth-child(3){animation-delay:.2s;color:#b21fbb}
+  .loading i:nth-child(4){animation-delay:.3s;color:#872fc9}
+  .loading i:nth-child(5){animation-delay:.4s;color:#733ad9}
+  .loading i:nth-child(6){animation-delay:.5s;color:#5c42ec}
+  .loading i:nth-child(7){animation-delay:.6s;color:#464bff}
+  @keyframes pop{0%,60%,100%{transform:scale(1)}30%{transform:scale(1.55)}}
+  .busy{position:relative;overflow:hidden;opacity:1!important}
+  .busy::after{content:"";position:absolute;left:0;bottom:0;width:45%;height:5px;background:var(--grad);animation:run 1.1s ease-in-out infinite}
+  .main.busy::after{background:#fff}
+  @keyframes run{from{transform:translateX(-100%)}to{transform:translateX(230%)}}
+  #sub.spin::after{content:"";display:inline-block;width:11px;height:11px;margin-left:8px;vertical-align:-1px;border:2px solid var(--line);border-top-color:var(--violet);border-radius:50%;animation:turn .8s linear infinite}
+  @keyframes turn{to{transform:rotate(360deg)}}
+  @media (prefers-reduced-motion:reduce){.loading i,.busy::after,#sub.spin::after{animation:none}}
 </style>
 </head>
 <body>
 <main>
 <div id="eyebrow">MOONDREAM REALITY</div>
-<h1 id="title">載入中</h1>
+<h1 id="title"></h1>
 <div id="sub"></div>
-<div id="app"></div>
+<div id="app"><div class="loading" role="status" aria-label="載入中"><i>L</i><i>O</i><i>A</i><i>D</i><i>I</i><i>N</i><i>G</i></div></div>
 </main>
 <script>
 // 這兩個不是密碼，部署後填上
@@ -70,7 +87,21 @@ function add(tag, text, cls) { const e = el(tag, text, cls); app.appendChild(e);
 function btn(text, fn, cls) { const b = add('button', text, cls || 'main'); b.onclick = () => fn(b); return b; }
 function screen(eyebrow, title, sub) {
   $('eyebrow').textContent = eyebrow; $('title').textContent = title; $('sub').textContent = sub || '';
+  $('sub').className = sub === '更新中…' ? 'spin' : '';
   app.textContent = ''; add('div').id = 'msg';
+}
+// 整頁讀取中：標題留著，中間跳字母
+function waiting(eyebrow, title) {
+  screen(eyebrow, title);
+  const box = add('div', '', 'loading'); box.setAttribute('role', 'status'); box.setAttribute('aria-label', '載入中');
+  'LOADING'.split('').forEach(c => box.appendChild(el('i', c)));
+}
+// 送出中：按鈕裡跑進度條、不能再按；傳回的函式用來還原
+function busy(button, label) {
+  const text = button.textContent, all = [...app.querySelectorAll('button')];
+  all.forEach(b => b.disabled = true);
+  button.classList.add('busy'); button.textContent = label;
+  return () => { all.forEach(b => b.disabled = false); button.classList.remove('busy'); button.textContent = text; };
 }
 const note = text => { add('div', text).id = 'note'; };
 const ym = v => v.slice(0, 4) + ' 年 ' + Number(v.slice(5, 7)) + ' 月';
@@ -120,21 +151,23 @@ function position() {
     p => done({ lat: p.coords.latitude, lng: p.coords.longitude }),
     () => done({}), { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }));
 }
-async function clock(type) {
-  app.querySelectorAll('button').forEach(b => b.disabled = true);
-  $('msg').textContent = '定位中，請稍等…';
+async function clock(type, button) {
+  const done = busy(button, '定位中');
+  $('msg').textContent = '';
   try {
-    const r = await call('clock', Object.assign({ type }, await position()));
+    const where = await position();
+    button.textContent = '打卡中';
+    const r = await call('clock', Object.assign({ type }, where));
     $('msg').textContent = r.msg;
     if (r.today !== undefined) $('today').textContent = '今天　' + times(r.today);
   } catch (e) { $('msg').textContent = '送出失敗，請再按一次。'; }
-  app.querySelectorAll('button').forEach(b => b.disabled = false);
+  done();
 }
 function clockPage() {
   screen(me.venue + '館｜CLOCK IN', '嗨，' + me.nick, new Date().toLocaleDateString('zh-TW', { month: 'long', day: 'numeric', weekday: 'long' }));
   add('div', '今天　' + times(me.today)).id = 'today';
-  btn('打卡上班', () => clock('上班'));
-  btn('打卡下班', () => clock('下班'), 'line');
+  btn('打卡上班', b => clock('上班', b));
+  btn('打卡下班', b => clock('下班', b), 'line');
 }
 
 /* ---------- 班表：只看這個月和下個月 ---------- */
@@ -189,7 +222,7 @@ function updateSchedule(r, old, again) {
 
 /* ---------- 請假 ---------- */
 async function leavePage(ready) {
-  if (!ready) screen('TIME OFF', '請假', '讀取中…');
+  if (!ready) waiting('TIME OFF', '請假');
   const r = ready && ready.ok ? ready : await load('leaveInfo', {}, () => leavePage());
   if (!r) return;
   screen('TIME OFF', ym(r.month) + '請假', r.real + '\n' + r.deadline.slice(5).replace('-', ' / ') + ' 截止，點選不能上班的日子（最多 ' + r.max + ' 天）\n沒點的日子就是可以上班');
@@ -207,17 +240,18 @@ async function leavePage(ready) {
     grid.appendChild(c);
   });
   btn('送出', async b => {
-    b.disabled = true;
     const dates = [...grid.querySelectorAll('.on')].map(c => c.value);
+    const done = busy(b, '送出中');
+    $('msg').textContent = '';
     try { $('msg').textContent = (await call('leaveSubmit', { dates })).msg; }
     catch (e) { $('msg').textContent = '送出失敗，請再按一次。'; }
-    b.disabled = false; window.scrollTo(0, 0);
+    done(); window.scrollTo(0, 0);
   });
 }
 
 /* ---------- 打卡紀錄：只看得到自己的 ---------- */
 async function recordsPage(month, ready) {
-  if (!ready) screen('RECORDS', '打卡紀錄', '讀取中…');
+  if (!ready) waiting('RECORDS', '打卡紀錄');
   const r = ready && ready.ok ? ready : await load('history', { month }, () => recordsPage(month));
   if (!r) return;
   screen(r.venue + '館｜RECORDS', '打卡紀錄', r.test ? '你是測試身分，這裡是測試紀錄。' : '');
@@ -255,13 +289,14 @@ function reportPage() {
   const text = add('textarea'); text.placeholder = '發生什麼事？例如：3 號頭盔充不進電';
   btn('送出', async b => {
     if (!picked.type || !picked.area || !text.value.trim()) { $('msg').textContent = '類型、地點和內容都要填喔。'; return window.scrollTo(0, 0); }
-    b.disabled = true;
+    const done = busy(b, '送出中');
+    $('msg').textContent = '';
     try {
       const r = await call('report', { type: picked.type, area: picked.area, text: text.value });
       $('msg').textContent = r.msg;
       if (r.ok) text.value = ''; 
     } catch (e) { $('msg').textContent = '送出失敗，請再按一次。'; }
-    b.disabled = false; window.scrollTo(0, 0);
+    done(); window.scrollTo(0, 0);
   });
 }
 
@@ -272,9 +307,11 @@ function register() {
   const nick = el('input'); nick.type = 'text'; nick.placeholder = '綽號';
   app.append(real, nick);
   btn('送出', async b => {
-    b.disabled = true;
-    const r = await call('register', { real: real.value, nick: nick.value });
-    if (r.ok) route(r); else { $('msg').textContent = r.msg; b.disabled = false; }
+    const done = busy(b, '送出中');
+    let r = null;
+    try { r = await call('register', { real: real.value, nick: nick.value }); } catch (e) {}
+    if (r && r.ok) return route(r);
+    done(); $('msg').textContent = r && r.msg || '送出失敗，請再按一次。';
   });
 }
 
