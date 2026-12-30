@@ -42,6 +42,9 @@
   .row b small{display:block;font-size:11px;font-weight:400;color:var(--sub)}
   .row div{font-size:15px;line-height:1.8}
   .row em{display:block;font-style:normal;font-size:12px;color:var(--violet)}
+  .row .clock{font-size:14px;font-weight:700;font-variant-numeric:tabular-nums}
+  .row.now{background:#f7f2fc}
+  #today{font-size:15px;font-weight:700;margin-bottom:16px;font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body>
@@ -84,23 +87,28 @@ async function clock(type, button) {
   try {
     const r = await call('clock', Object.assign({ type }, await position()));
     $('msg').textContent = r.msg;
+    if (r.today !== undefined) { me.today = r.today; showToday(); }
   } catch (e) { $('msg').textContent = '送出失敗，請再按一次。'; }
   app.querySelectorAll('button').forEach(b => b.disabled = false);
 }
 
 let me = {};
+const times = c => '上班 ' + (c && c.in || '—') + '　下班 ' + (c && c.out || '—') + (c && c.wait ? '（待確認）' : '');
+function showToday() { const t = $('today'); if (t) t.textContent = '今天　' + times(me.today); }
 function home(nick) {
   screen(me.venue + '館｜CLOCK IN', '嗨，' + nick, new Date().toLocaleDateString('zh-TW', { month: 'long', day: 'numeric', weekday: 'long' }));
+  add('div').id = 'today'; showToday();
   btn('打卡上班', b => clock('上班', b));
   btn('打卡下班', b => clock('下班', b), 'line');
   if (me.leave) btn('我要請假', () => leave(nick), 'link');
-  btn('看班表', () => schedule(nick), 'link');
+  btn('班表與我的打卡', () => schedule(nick), 'link');
   add('div', '打卡時會讀取當下位置，只用來確認是否在場館。').id = 'note';
 }
 
 async function leave(nick) {
   screen('TIME OFF', '請假', '讀取中…');
-  const r = await call('leaveInfo');
+  const r = await load('leaveInfo', nick);
+  if (!r) return;
   screen('TIME OFF', ym(r.month) + '請假', r.real + '\n' + r.deadline.slice(5).replace('-', ' / ') + ' 截止，點選不能上班的日子');
   const grid = add('div', '', 'days');
   r.dates.forEach(d => {
@@ -121,14 +129,16 @@ async function leave(nick) {
 
 async function schedule(nick) {
   screen('SCHEDULE', '班表', '讀取中…');
-  const r = await call('schedule');
-  const months = [...new Set(r.rows.map(x => x.date.slice(0, 7)))].sort();
-  const now = new Date(), thisMonth = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
-  let mine = true, page = months.indexOf(thisMonth);
+  const r = await load('schedule', nick);
+  if (!r) return;
+  const clocks = r.clock || {};
+  const months = [...new Set(r.rows.map(x => x.date).concat(Object.keys(clocks)).map(d => d.slice(0, 7)))].sort();
+  const today = r.today || new Date().toLocaleDateString('sv-SE');
+  let mine = true, page = months.indexOf(today.slice(0, 7));
   if (page < 0) page = months.length - 1;
   const draw = () => {
     screen(me.venue + '館｜SCHEDULE', '班表', months.length ? '' : '班表還沒發布喔。');
-    if (!months.length) return;
+    if (!months.length) return btn('回首頁', () => home(nick), 'link');
     const tabs = add('div', '', 'tabs');
     [['我的班', true], ['全部', false]].forEach(t => {
       const b = el('button', t[0], mine === t[1] ? 'on' : ''); b.onclick = () => { mine = t[1]; draw(); }; tabs.appendChild(b);
@@ -136,29 +146,54 @@ async function schedule(nick) {
     const pager = add('div', '', 'pager');
     const arrow = (text, step) => { const b = el('button', text); b.disabled = !months[page + step]; b.onclick = () => { page += step; draw(); }; return b; };
     pager.append(arrow('‹', -1), el('span', ym(months[page])), arrow('›', 1));
-    add('div', '點某一天，看可以找誰代班。', '').id = 'note';
-    const list = r.rows.filter(x => x.date.startsWith(months[page]) && (!mine || x.names.includes(me.name)));
-    if (!list.length) add('div', '這個月沒有你的班。', '').id = 'note';
+    add('div', mine ? '有班和有打卡的日子都在這裡，點有班的那天可以找代班。' : '點某一天，看可以找誰代班。').id = 'note';
+    const inMonth = r.rows.filter(x => x.date.startsWith(months[page]));
+    let list = inMonth.filter(x => !mine || x.names.includes(me.name));
+    if (mine) {
+      // 有打卡但班表上沒有自己的日子也要看得到
+      Object.keys(clocks).filter(d => d.startsWith(months[page]) && !list.some(x => x.date === d)).forEach(d =>
+        list.push({ date: d, week: '日一二三四五六'.charAt(new Date(d + 'T12:00:00').getDay()), names: [], off: [], extra: true }));
+      list.sort((a, b) => a.date.localeCompare(b.date));
+    }
+    if (!list.length) add('div', '這個月沒有你的班，也沒有打卡紀錄。').id = 'note';
     list.forEach(x => {
-      const row = add('div', '', 'row'), day = el('b', String(Number(x.date.slice(8)))), who = el('div');
+      const row = add('div', '', x.date === today ? 'row now' : 'row'), day = el('b', String(Number(x.date.slice(8)))), who = el('div');
       day.appendChild(el('small', '週' + x.week));
       const names = mine ? x.names.filter(n => n !== me.name) : x.names.map(n => n === me.name ? n + '（我）' : n);
-      who.textContent = mine ? (names.length ? '同班　' + names.join('、') : '只有你') : names.join('、');
+      if (x.extra) who.appendChild(el('span', '班表上沒有你'));
+      else who.appendChild(el('span', mine ? (names.length ? '同班　' + names.join('、') : '只有你') : names.join('、')));
+      if (mine) {
+        const c = clocks[x.date];
+        if (c) who.appendChild(el('div', times(c) + (r.test ? '（測試）' : ''), 'clock'));
+        else if (x.date < today) who.appendChild(el('div', '沒有打卡紀錄', 'clock'));
+      }
       if (x.note) who.appendChild(el('em', x.note));
       row.append(day, who);
+      if (x.extra) return;
       // 點一天：看誰可以問代班、誰劃休
-      const roster = [...new Set((r.roster || []).concat(r.rows.filter(y => y.date.startsWith(months[page])).flatMap(y => y.names.concat(y.off))))];
+      const roster = [...new Set((r.roster || []).concat(inMonth.flatMap(y => y.names.concat(y.off))))];
       const free = roster.filter(n => !x.names.includes(n) && !x.off.includes(n));
       const more = el('em', '可以問代班：' + (free.join('、') || '沒有人') + '\n已劃休：' + (x.off.join('、') || '沒有人'));
       more.style.whiteSpace = 'pre-line'; more.style.display = 'none'; who.appendChild(more);
       row.onclick = () => { more.style.display = more.style.display ? '' : 'none'; };
     });
+    btn('回首頁', () => home(nick), 'link');
   };
   draw();
 }
 
+// 讀不到資料時給重試，不要卡在「讀取中」
+async function load(action, nick) {
+  let r = null;
+  try { r = await call(action); } catch (e) {}
+  if (r && r.ok) return r;
+  screen('NOTICE', '讀不到資料', r && r.msg || '網路可能不穩，請再試一次。');
+  btn('回首頁', () => home(nick), 'link');
+  return null;
+}
+
 function register() {
-  screen('WELCOME', '歡迎加入', '填寫本名和綽號，管理者核准後就能使用。');
+  screen('WELCOME', '歡迎加入', '填寫本名和綽號，管理者核准後就能使用。\n本名請跟班表上的寫法一樣。');
   const real = el('input'); real.type = 'text'; real.placeholder = '真實姓名';
   const nick = el('input'); nick.type = 'text'; nick.placeholder = '綽號';
   app.append(real, nick);
