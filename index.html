@@ -142,6 +142,16 @@ function seg(items, current, pick) {
 }
 
 // 這一頁要開哪個功能：第一次進來時參數藏在 liff.state 裡
+// 班表：直接開「00_班表與手冊」的排班表。要用手機瀏覽器開，LINE 內建瀏覽器登不了 Google
+function openBoard(url) {
+  if (!url) return screen('NOTICE', '出了點狀況', '找不到班表，請找組長。');
+  screen('SCHEDULE', '班表', '用有權限的 Google 帳號開啟');
+  const a = document.createElement('a'); a.textContent = '開啟排班表'; a.href = url; a.target = '_blank';
+  a.style.cssText = 'display:block;text-align:center;padding:14px;margin-top:16px;border:1px solid #424c8c;border-radius:10px;color:#424c8c;text-decoration:none;font-weight:600';
+  a.onclick = e => { e.preventDefault(); liff.openWindow({ url, external: true }); };
+  app.appendChild(a);
+  liff.openWindow({ url, external: true });
+}
 function viewName() {
   const q = new URLSearchParams(location.search);
   const state = q.get('liff.state') || '';
@@ -462,7 +472,7 @@ function route(r) {
   if (r.status === 'pending') return screen('PENDING', '等待核准', '資料收到了，核准後再回來按一次。');
   if (r.status !== 'active') { forget(); return screen('NOTICE', '無法使用', '這個帳號目前沒有權限。'); }
   const view = viewName();
-  if (view === 'schedule') return updateSchedule(r.schedule, null, () => location.reload());
+  if (view === 'schedule') return openBoard(r.schedule && r.schedule.url);
   if (view === 'leave') return leavePage(r.page);
   if (view === 'records') return recordsPage(undefined, r.page);
   if (view === 'report') return reportPage();
@@ -475,21 +485,12 @@ const loadSdk = () => window.liff ? Promise.resolve() : new Promise((done, fail)
 
 (async () => {
   const view = viewName();
-  // 班表：連 LINE 的元件都還沒載入，就先把上次看到的畫出來
-  const old = view === 'schedule' && saved();
-  if (old) { me = old.me; showSchedule(old.data, '更新中…'); }
   try {
     await loadSdk();
     await liff.init({ liffId: LIFF_ID });
     if (!liff.isLoggedIn()) return liff.login({ redirectUri: location.href });
-    let r = null;
-    try { r = await call('me', { view }); } catch (e) { if (!old) throw e; }
-    if (!old) return route(r);
-    if (r && r.ok && r.status !== 'active') return route(r);
-    if (r && r.ok) me = r;
-    updateSchedule(r && r.schedule, old, () => location.reload());
+    route(await call('me', { view }));
   } catch (e) {
-    if (old) return showSchedule(old.data, '目前讀不到最新資料，這是上次看到的班表。');
     screen('NOTICE', '開啟失敗', '請從官方 LINE 的按鈕重新打開。');
   }
 })();
