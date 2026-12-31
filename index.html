@@ -149,6 +149,9 @@ function viewName() {
 }
 
 let me = {};
+// 「班表」按鈕直接開該館的班表試算表（知道連結的人可檢視、不能編輯）
+const SHEETS = { '嘉創': '1PyNMZ7KlY4fUmBsSZMDglJfF0jFOYzYXSHQCB_i6DiY', '高雄': '1XgSq7f8rQloVmONG7lXSWFPBCC3V2B2F6vv9MjiSRSQ' };
+const openSheet = venue => location.replace('https://docs.google.com/spreadsheets/d/' + (SHEETS[venue] || SHEETS['嘉創']) + '/htmlview');
 // 上次看到的班表先存在手機裡，下次一點開就有畫面，再背景更新
 const saved = () => { try { return JSON.parse(localStorage.getItem('sched2')); } catch (e) { return null; } };
 const save = data => { try { localStorage.setItem('sched2', JSON.stringify({ me: { name: me.name, venue: me.venue }, data })); } catch (e) {} };
@@ -462,7 +465,7 @@ function route(r) {
   if (r.status === 'pending') return screen('PENDING', '等待核准', '資料收到了，核准後再回來按一次。');
   if (r.status !== 'active') { forget(); return screen('NOTICE', '無法使用', '這個帳號目前沒有權限。'); }
   const view = viewName();
-  if (view === 'schedule') return updateSchedule(r.schedule, null, () => location.reload());
+  if (view === 'schedule') return openSheet(r.venue);
   if (view === 'leave') return leavePage(r.page);
   if (view === 'records') return recordsPage(undefined, r.page);
   if (view === 'report') return reportPage();
@@ -475,21 +478,12 @@ const loadSdk = () => window.liff ? Promise.resolve() : new Promise((done, fail)
 
 (async () => {
   const view = viewName();
-  // 班表：連 LINE 的元件都還沒載入，就先把上次看到的畫出來
-  const old = view === 'schedule' && saved();
-  if (old) { me = old.me; showSchedule(old.data, '更新中…'); }
   try {
     await loadSdk();
     await liff.init({ liffId: LIFF_ID });
     if (!liff.isLoggedIn()) return liff.login({ redirectUri: location.href });
-    let r = null;
-    try { r = await call('me', { view }); } catch (e) { if (!old) throw e; }
-    if (!old) return route(r);
-    if (r && r.ok && r.status !== 'active') return route(r);
-    if (r && r.ok) me = r;
-    updateSchedule(r && r.schedule, old, () => location.reload());
+    route(await call('me', { view }));
   } catch (e) {
-    if (old) return showSchedule(old.data, '目前讀不到最新資料，這是上次看到的班表。');
     screen('NOTICE', '開啟失敗', '請從官方 LINE 的按鈕重新打開。');
   }
 })();
